@@ -70,6 +70,10 @@ namespace Unite.Canvas
 
         public DrawingMode DrawingMode => _drawingContext.DrawingMode;
 
+        private bool IsSpatialMode =>
+            _drawingContext != null &&
+            _drawingContext.DrawingMode is DrawingMode.World or DrawingMode.CanvasLocal;
+
         /// <summary>
         /// Selects indirect rendering or the diagnostic sequential rendering path.
         /// </summary>
@@ -114,7 +118,9 @@ namespace Unite.Canvas
         /// Enables depth testing and depth writes. Overlay drawing modes ignore depth.
         /// </param>
         /// <param name="targetCamera">
-        /// The camera to draw to (see <see cref="SetCamera"/>). Null follows <see cref="Camera.main"/>.
+        /// Restricts drawing to a single camera (see <see cref="SetCamera"/>). Null uses the mode
+        /// default: all matching cameras in World/CanvasLocal modes, or <see cref="Camera.main"/>
+        /// in screen modes.
         /// </param>
         public DrawingContext CreateCanvas(
             DrawingMode mode = DrawingMode.ScreenOverlay,
@@ -191,21 +197,13 @@ namespace Unite.Canvas
         {
             FrameCapturing?.Invoke();
             _drawingContext?.CaptureCommands();
-
-            if (_drawingContext?.ExecutionMode != DrawingExecutionMode.Sequential)
-                return;
-
-            var cam = ActiveCamera;
-            if (cam && cam.isActiveAndEnabled)
-                _drawingContext.Draw(cam);
+            _transformStack.Reset();
         }
 
         private void OnCameraRendering(ScriptableRenderContext srpCtx, Camera cam)
         {
-            if (_drawingContext?.ExecutionMode == DrawingExecutionMode.Indirect && cam == ActiveCamera)
+            if (_drawingContext != null && ShouldRenderTo(cam))
                 _drawingContext.Draw(cam);
-
-            _transformStack.Reset();
         }
 
         #endregion
@@ -293,6 +291,9 @@ namespace Unite.Canvas
         {
             get
             {
+                if (IsSpatialMode)
+                    return -1; // there's no width in world or canvas-local coordinates
+
                 var cam = ActiveCamera;
                 if (!cam)
                     return 1; // no camera to draw to
@@ -304,9 +305,6 @@ namespace Unite.Canvas
 
                 if (m is DrawingMode.Screen or DrawingMode.ScreenOverlay)
                     return cam.pixelWidth;
-
-                if (m is DrawingMode.World or DrawingMode.CanvasLocal)
-                    return -1; // there's no width in world or canvas-local coordinates
 
                 return 0;
             }
@@ -316,6 +314,9 @@ namespace Unite.Canvas
         {
             get
             {
+                if (IsSpatialMode)
+                    return -1; // there's no height in world or canvas-local coordinates
+
                 var cam = ActiveCamera;
                 if (!cam)
                     return 1; // no camera to draw to
@@ -327,9 +328,6 @@ namespace Unite.Canvas
 
                 if (m is DrawingMode.Screen or DrawingMode.ScreenOverlay)
                     return cam.pixelHeight;
-
-                if (m is DrawingMode.World or DrawingMode.CanvasLocal)
-                    return -1; // there's no height in world or canvas-local coordinates
 
                 return 0;
             }
