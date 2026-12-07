@@ -33,9 +33,9 @@ namespace Unite.Drawing
         // Submission index of the draws of the current camera (sets their sort distance).
         private int _submitOrder;
 
-        // Property blocks are recycled frame to frame instead of allocating one per draw
-        // call. Within a frame every draw gets its own block, so it does not matter whether
-        // a submitted draw still refers to its block until the camera renders.
+        // Property blocks are recycled across render passes instead of allocating one per
+        // draw call. Within a render pass every draw gets its own block, so it does not
+        // matter whether a submitted draw still refers to its block until the pass ends.
         private readonly List<MaterialPropertyBlock> _propertyBlocks = new();
         private int _propertyBlocksInUse;
 
@@ -68,9 +68,9 @@ namespace Unite.Drawing
             DrawingMode is not (DrawingMode.ScreenOverlay or DrawingMode.NormalizedScreenOverlay);
 
         private GraphicsBuffer _shapeDataBuffer;
-        private GraphicsBuffer _commandBuffer;
         private GraphicsBuffer _polygonPointBuffer;
-        private GraphicsBuffer.IndirectDrawIndexedArgs[] _commandData;
+        private readonly GraphicsBuffer.IndirectDrawIndexedArgs[] _commandData;
+        private int _runsGeneration = -1;
 
         // MaterialPropertyBlock textures do not reach RenderMeshIndirect reliably, so
         // every atlas page gets its own material variant that owns the texture binding.
@@ -132,10 +132,8 @@ namespace Unite.Drawing
         public void Dispose()
         {
             _shapeDataBuffer?.Dispose();
-            _commandBuffer?.Dispose();
             _polygonPointBuffer?.Dispose();
             _shapeDataBuffer = null;
-            _commandBuffer = null;
             _polygonPointBuffer = null;
 
 #if UNITY_EDITOR
@@ -153,12 +151,9 @@ namespace Unite.Drawing
 #endif
             _glyphMaterials.Clear();
 
-            foreach (var buffer in _argsBufferPool)
+            foreach (var buffer in _runArgsBuffers)
                 buffer?.Dispose();
-            foreach (var buffer in _activeArgsBuffers)
-                buffer?.Dispose();
-            _argsBufferPool.Clear();
-            _activeArgsBuffers.Clear();
+            _runArgsBuffers.Clear();
         }
 
         private static readonly Unity.Profiling.ProfilerMarker CaptureMarker = new("Unite.Draw.Capture");
@@ -183,6 +178,8 @@ namespace Unite.Drawing
             _captureGeneration++;
         }
 
+        internal void ResetPropertyBlocks() => _propertyBlocksInUse = 0;
+
         private void LayoutShapes(Camera cam)
         {
             int count = _frameCommandCount;
@@ -202,7 +199,7 @@ namespace Unite.Drawing
                 return;
             }
 
-            RenderIndirect(cam, count);
+            RenderIndirect(cam);
         }
 
         private void BuildShapeData(float pixelPadding)
@@ -233,40 +230,22 @@ namespace Unite.Drawing
             }
         }
 
-        private void RenderIndirect(Camera cam, int count)
+        private void RenderIndirect(Camera cam)
         {
-            CollectAtlasRuns();
-            bool singleRun = _runs.Count == 1 && _runs[0].Atlas == null;
-
-            if (singleRun)
+            if (_runsGeneration != _captureGeneration)
             {
-                _commandData[0].indexCountPerInstance = _mesh.GetIndexCount(0);
-                _commandData[0].instanceCount = (uint)count;
-                _commandBuffer.SetData(_commandData);
-
-                if (DepthIsActive)
-                {
-                    var prepassParams = CreateRenderParams(cam, 0, useDepthPrepass: true);
-                    Graphics.RenderMeshIndirect(prepassParams, _mesh, _commandBuffer, 1);
-                }
-
-                var rp = CreateRenderParams(cam, 0);
-                Graphics.RenderMeshIndirect(rp, _mesh, _commandBuffer, 1);
-                return;
+                BuildIndirectRuns();
+                _runsGeneration = _captureGeneration;
             }
 
-            // Glyph commands reference different atlas textures; every run submits its
-            // own indirect args buffer (a shared buffer would apply the LAST run's
-            // instance count to every queued draw) with `startInstance` left at zero;
-            // the run's offset into the shared shape buffer goes through the
-            // _ShapeDataBase material property instead. Runs draw in submission order
-            // so painter's order is preserved against the regular shapes.
-            foreach (var run in _runs)
+            // Each atlas run owns its own indirect args buffer for the whole frame, so
+            // multiple cameras rendering the same frame reuse the uploaded args without
+            // overwriting each other's queued draws. `startInstance` stays zero and the
+            // run's offset into _shapeDataBuffer goes through _ShapeDataBase instead.
+            for (int i = 0; i < _runs.Count; i++)
             {
-                var argsBuffer = AcquireArgsBuffer();
-                _commandData[0].indexCountPerInstance = _mesh.GetIndexCount(0);
-                _commandData[0].instanceCount = (uint)run.Count;
-                argsBuffer.SetData(_commandData);
+                var run = _runs[i];
+                var argsBuffer = _runArgsBuffers[i];
 
                 if (DepthIsActive && run.Atlas == null)
                 {
@@ -277,8 +256,6 @@ namespace Unite.Drawing
                 var rp = CreateRenderParams(cam, 0, false, shapeDataOffset: run.Start, atlas: run.Atlas);
                 Graphics.RenderMeshIndirect(rp, _mesh, argsBuffer, 1);
             }
-
-            ReleaseArgsBuffers();
         }
 
         private void RenderSequential(Camera cam, int count)
@@ -316,33 +293,28 @@ namespace Unite.Drawing
         }
 
         private readonly List<AtlasRun> _runs = new();
-        private readonly List<GraphicsBuffer> _argsBufferPool = new();
-        private readonly List<GraphicsBuffer> _activeArgsBuffers = new();
+        private readonly List<GraphicsBuffer> _runArgsBuffers = new();
 
-        private GraphicsBuffer AcquireArgsBuffer()
+        private void BuildIndirectRuns()
         {
-            if (_argsBufferPool.Count > 0)
+            CollectAtlasRuns();
+
+            while (_runArgsBuffers.Count < _runs.Count)
             {
-                var reused = _argsBufferPool[_argsBufferPool.Count - 1];
-                _argsBufferPool.RemoveAt(_argsBufferPool.Count - 1);
-                _activeArgsBuffers.Add(reused);
-                return reused;
+                _runArgsBuffers.Add(new GraphicsBuffer(
+                    GraphicsBuffer.Target.IndirectArguments,
+                    1,
+                    GraphicsBuffer.IndirectDrawIndexedArgs.size
+                ));
             }
 
-            var created = new GraphicsBuffer(
-                GraphicsBuffer.Target.IndirectArguments,
-                1,
-                GraphicsBuffer.IndirectDrawIndexedArgs.size
-            );
-            _activeArgsBuffers.Add(created);
-            return created;
-        }
-
-        private void ReleaseArgsBuffers()
-        {
-            foreach (var buffer in _activeArgsBuffers)
-                _argsBufferPool.Add(buffer);
-            _activeArgsBuffers.Clear();
+            uint indexCount = _mesh.GetIndexCount(0);
+            for (int i = 0; i < _runs.Count; i++)
+            {
+                _commandData[0].indexCountPerInstance = indexCount;
+                _commandData[0].instanceCount = (uint)_runs[i].Count;
+                _runArgsBuffers[i].SetData(_commandData);
+            }
         }
 
         // Groups consecutive commands that share the same atlas texture into runs.
@@ -477,11 +449,6 @@ namespace Unite.Drawing
                 int capacity = Mathf.NextPowerOfTwo(Mathf.Max(count, 64));
                 _shapeDataBuffer?.Dispose();
                 _shapeDataBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, capacity, stride);
-            }
-
-            if (_commandBuffer == null)
-            {
-                _commandBuffer = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments, 1, GraphicsBuffer.IndirectDrawIndexedArgs.size);
             }
         }
 
