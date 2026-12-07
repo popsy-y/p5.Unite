@@ -14,14 +14,16 @@ namespace Unite.Canvas
         private bool _fallbackWarned;
 
         /// <summary>
-        /// Restricts this canvas to a single camera, or passes null for the mode default:
+        /// Restricts this canvas to a single camera, or pass null for the mode default:
         /// all cameras whose culling mask includes this canvas's layer in
         /// <see cref="DrawingMode.World"/> and <see cref="DrawingMode.CanvasLocal"/> modes,
         /// or <see cref="Camera.main"/> in screen modes.
         /// </summary>
         /// <remarks>
         /// When an explicitly set camera is destroyed, the canvas logs a one-time warning
-        /// and falls back to the mode default.
+        /// and falls back to the mode default. In the Editor, Scene View rendering in
+        /// spatial modes is controlled by the <c>_drawInSceneView</c> setting regardless of
+        /// the target camera.
         /// </remarks>
         public void SetCamera(Camera cam)
         {
@@ -39,6 +41,9 @@ namespace Unite.Canvas
         internal bool ShouldRenderTo(Camera cam)
         {
             if (!cam)
+                return false;
+
+            if (cam.scene.IsValid() && cam.scene != gameObject.scene)
                 return false;
 
             if ((cam.cullingMask & (1 << gameObject.layer)) == 0)

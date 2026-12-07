@@ -33,9 +33,9 @@ namespace Unite.Drawing
         // Submission index of the draws of the current camera (sets their sort distance).
         private int _submitOrder;
 
-        // Property blocks are recycled frame to frame instead of allocating one per draw
-        // call. Within a frame every draw gets its own block, so it does not matter whether
-        // a submitted draw still refers to its block until the camera renders.
+        // Property blocks are recycled across render passes instead of allocating one per
+        // draw call. Within a render pass every draw gets its own block, so it does not
+        // matter whether a submitted draw still refers to its block until the pass ends.
         private readonly List<MaterialPropertyBlock> _propertyBlocks = new();
         private int _propertyBlocksInUse;
 
@@ -177,6 +177,8 @@ namespace Unite.Drawing
             _frameCommandCount = _frame.Count;
             _captureGeneration++;
         }
+
+        internal void ResetPropertyBlocks() => _propertyBlocksInUse = 0;
 
         private void LayoutShapes(Camera cam)
         {

@@ -67,12 +67,6 @@ namespace Unite.Examples
         private void OnEnable()
         {
             ApplyQuadViewports();
-            UpdateCameraTransforms(0f);
-        }
-
-        private void OnValidate()
-        {
-            ApplyQuadViewports();
             UpdateCameraTransforms(_elapsed);
         }
 
@@ -100,7 +94,7 @@ namespace Unite.Examples
             if (_cameras == null)
                 return;
 
-            int count = Mathf.Min(_cameras.Length, 4);
+            int count = Mathf.Min(_cameras.Length, QuadViewports.Length);
             for (int i = 0; i < count; i++)
             {
                 var cam = _cameras[i];
@@ -202,12 +196,13 @@ namespace Unite.Examples
             GUI.color = prevColor;
 
             // Per-viewport camera labels.
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < QuadViewports.Length; i++)
             {
                 Rect vp = QuadViewports[i];
                 float x = vp.x * w + 10f;
                 // GUI y=0 is top; Camera viewport y=0 is bottom.
                 float y = (1f - (vp.y + vp.height)) * h + 8f;
+                float labelW = Mathf.Max(0f, vp.width * w - 20f);
 
                 string label = _motionMode == CameraMotionMode.SameAngle
                     ? $"Cam {i + 1} — Same Angle"
@@ -218,11 +213,11 @@ namespace Unite.Examples
                     label += _cameras[i] == _showcase.TargetCamera ? " [Target]" : " [Filtered Out]";
                 }
 
-                GUI.Label(new Rect(x, y, 280f, 24f), label, _labelStyle);
+                GUI.Label(new Rect(x, y, labelW, 24f), label, _labelStyle);
             }
 
             // Compact bottom-center control bar (keeps all four top-left camera labels clear).
-            const float barW = 420f;
+            float barW = Mathf.Min(460f, w - 16f);
             const float barH = 30f;
             GUILayout.BeginArea(new Rect((w - barW) * 0.5f, h - barH - 8f, barW, barH));
             GUILayout.BeginHorizontal();
@@ -249,7 +244,7 @@ namespace Unite.Examples
 
                 string targetLabel = _showcase.TargetCamera == null
                     ? "Target: All"
-                    : "Target: Cam 1";
+                    : $"Target: {_showcase.TargetCamera.name}";
                 if (GUILayout.Button(targetLabel, _buttonStyle, GUILayout.Height(26f)))
                 {
                     Camera firstCam = _cameras != null && _cameras.Length > 0 ? _cameras[0] : null;

@@ -43,6 +43,8 @@ namespace Unite.Examples
         private static readonly Color Peach = new(1.00f, 0.62f, 0.34f, 1f);
         private static readonly Color Rose = new(0.98f, 0.42f, 0.76f, 1f);
         private static readonly Color SoftWhite = new(0.95f, 0.97f, 1.00f, 0.95f);
+        private static readonly Color[] BezierColors = { Coral, Sunflower, Mint };
+        private static readonly Color[] SquareShades = { Mint, Turquoise, Sky };
 
         public SpatialMode Mode
         {
@@ -119,7 +121,7 @@ namespace Unite.Examples
                 _appliedEnableDepth = _enableDepth;
             }
 
-            if (_targetCamera != _appliedTargetCamera)
+            if (!ReferenceEquals(_targetCamera, _appliedTargetCamera))
             {
                 _canvas.SetCamera(_targetCamera);
                 _appliedTargetCamera = _targetCamera;
@@ -254,8 +256,7 @@ namespace Unite.Examples
             _canvas.NoFill();
             _canvas.StrokeWeight(0.065f);
 
-            Color[] colors = { Coral, Sunflower, Mint };
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < BezierColors.Length; i++)
             {
                 float phase = t * 1.25f + i * (Mathf.PI * 2f / 3f);
                 Vector3 p0 = new(Mathf.Cos(phase) * 2.2f, -0.9f, Mathf.Sin(phase) * 2.2f);
@@ -271,7 +272,7 @@ namespace Unite.Examples
                 );
                 Vector3 p3 = new(Mathf.Cos(phase + Mathf.PI) * 2.2f, 1.3f, Mathf.Sin(phase + Mathf.PI) * 2.2f);
 
-                _canvas.Stroke(colors[i]);
+                _canvas.Stroke(BezierColors[i]);
                 _canvas.Bezier(p0, c1, c2, p3);
             }
 
@@ -418,13 +419,12 @@ namespace Unite.Examples
         // Primitive: Square (nested twisting squares)
         private void DrawSquareStation(float t)
         {
-            Color[] shades = { Mint, Turquoise, Sky };
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < SquareShades.Length; i++)
             {
                 _canvas.Push();
                 _canvas.Translate(0f, 0f, (i - 1) * 0.09f);
                 _canvas.RotateZ(t * (1.0f + i * 0.35f) + i * 0.45f);
-                _canvas.Fill(shades[i]);
+                _canvas.Fill(SquareShades[i]);
                 _canvas.Stroke(SoftWhite);
                 _canvas.StrokeWeight(0.045f);
                 _canvas.Square(0f, 0f, 1.15f - i * 0.32f, 0.08f);

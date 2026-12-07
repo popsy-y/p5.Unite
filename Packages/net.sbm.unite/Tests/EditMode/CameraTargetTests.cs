@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
@@ -5,6 +6,7 @@ using Unite.Canvas;
 using Unite.Drawing;
 using UnityEngine;
 using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
 
 namespace Unite.Tests
 {
@@ -115,6 +117,23 @@ namespace Unite.Tests
 
         [TestCase(DrawingMode.World)]
         [TestCase(DrawingMode.CanvasLocal)]
+        public void SpatialModeSetCameraAllowsExplicitPreviewOrReflectionCamera(DrawingMode mode)
+        {
+            _canvas.CreateCanvas(mode);
+            var previewCam = CreateCamera("PreviewCam", cameraType: CameraType.Preview);
+            var reflectionCam = CreateCamera("ReflectionCam", cameraType: CameraType.Reflection);
+
+            _canvas.SetCamera(previewCam);
+            Assert.That(_canvas.ShouldRenderTo(previewCam), Is.True);
+            Assert.That(_canvas.ShouldRenderTo(reflectionCam), Is.False);
+
+            _canvas.SetCamera(reflectionCam);
+            Assert.That(_canvas.ShouldRenderTo(previewCam), Is.False);
+            Assert.That(_canvas.ShouldRenderTo(reflectionCam), Is.True);
+        }
+
+        [TestCase(DrawingMode.World)]
+        [TestCase(DrawingMode.CanvasLocal)]
         public void SpatialModeDestroyedTargetFallsBackToAllCamerasWithOneWarning(DrawingMode mode)
         {
             var camA = CreateCamera("CamA");
@@ -143,6 +162,41 @@ namespace Unite.Tests
 
             SetDrawInSceneView(false);
             Assert.That(_canvas.ShouldRenderTo(sceneCam), Is.False);
+        }
+
+        [TestCase(DrawingMode.World)]
+        [TestCase(DrawingMode.CanvasLocal)]
+        public void SpatialModeSetCameraStillFollowsDrawInSceneViewForSceneViewCamera(DrawingMode mode)
+        {
+            var camA = CreateCamera("CamA");
+            var sceneCam = CreateCamera("SceneCam", cameraType: CameraType.SceneView);
+            _canvas.CreateCanvas(mode, targetCamera: camA);
+
+            SetDrawInSceneView(true);
+            Assert.That(_canvas.ShouldRenderTo(sceneCam), Is.True);
+
+            SetDrawInSceneView(false);
+            Assert.That(_canvas.ShouldRenderTo(sceneCam), Is.False);
+        }
+
+        [TestCase(DrawingMode.World)]
+        [TestCase(DrawingMode.CanvasLocal)]
+        public void SpatialModeExcludesCameraBoundToDifferentScene(DrawingMode mode)
+        {
+            _canvas.CreateCanvas(mode);
+            var previewScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var sceneCam = CreateCamera("PrefabStageSceneCam", cameraType: CameraType.SceneView);
+                sceneCam.scene = previewScene;
+
+                SetDrawInSceneView(true);
+                Assert.That(_canvas.ShouldRenderTo(sceneCam), Is.False);
+            }
+            finally
+            {
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(previewScene);
+            }
         }
 #endif
 
@@ -183,6 +237,49 @@ namespace Unite.Tests
             Assert.That(_canvas.ShouldRenderTo(mainCam), Is.True);
             Assert.That(_canvas.ShouldRenderTo(mainCam), Is.True);
             LogAssert.NoUnexpectedReceived();
+        }
+
+        [TestCase(DrawingMode.ScreenOverlay)]
+        [TestCase(DrawingMode.Screen)]
+        [TestCase(DrawingMode.NormalizedScreenOverlay)]
+        [TestCase(DrawingMode.NormalizedScreen)]
+        public void ScreenModeRespectsCullingMask(DrawingMode mode)
+        {
+#if UNITY_EDITOR
+            SetDrawInSceneView(false);
+#endif
+            const int customLayer = 8;
+            _canvasObject.layer = customLayer;
+            var mainCam = CreateCamera("MainCam", tag: "MainCamera");
+            _canvas.CreateCanvas(mode);
+
+            mainCam.cullingMask = ~(1 << customLayer);
+            Assert.That(_canvas.ShouldRenderTo(mainCam), Is.False);
+
+            mainCam.cullingMask = 1 << customLayer;
+            Assert.That(_canvas.ShouldRenderTo(mainCam), Is.True);
+        }
+
+        [Test]
+        public void ShouldRenderToReturnsFalseForNullCamera()
+        {
+            _canvas.CreateCanvas(DrawingMode.World);
+            Assert.That(_canvas.ShouldRenderTo(null), Is.False);
+        }
+
+        [Test]
+        public void UninitializedWidthAndHeightThrowHelpfulException()
+        {
+#if UNITY_EDITOR
+            SetDrawInSceneView(false);
+#endif
+            CreateCamera("MainCam", tag: "MainCamera");
+
+            var widthEx = Assert.Throws<NullReferenceException>(() => _ = _canvas.Width);
+            Assert.That(widthEx.Message, Does.StartWith("p5.Unite:"));
+
+            var heightEx = Assert.Throws<NullReferenceException>(() => _ = _canvas.Height);
+            Assert.That(heightEx.Message, Does.StartWith("p5.Unite:"));
         }
 
         [TestCase(DrawingMode.World)]
